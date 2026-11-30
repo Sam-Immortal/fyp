@@ -33,7 +33,7 @@ def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_access_token(user_id: int, email: str) -> str:
+def create_access_token(user_id: int, email: str, sid: str | None = None) -> str:
     now = datetime.now(UTC)
     expire = now + timedelta(minutes=_SETTINGS.jwt_access_expire_minutes)
     payload = {
@@ -43,6 +43,9 @@ def create_access_token(user_id: int, email: str) -> str:
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }
+    if sid is not None:
+        # Session (refresh-token family) id: lets the server end a session immediately.
+        payload["sid"] = sid
     return jwt.encode(payload, _SETTINGS.jwt_secret, algorithm=_SETTINGS.jwt_algorithm)
 
 

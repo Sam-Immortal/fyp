@@ -17,8 +17,13 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object AuthState {
     private const val PREFS_NAME = "auth_prefs"
-    private const val KEY_ACCESS_TOKEN = "access_token"
-    private const val KEY_REFRESH_TOKEN = "refresh_token"
+    // Tokens are stored encrypted (see SecureStore) under these keys.
+    private const val KEY_ACCESS_TOKEN = "access_token_enc"
+    private const val KEY_REFRESH_TOKEN = "refresh_token_enc"
+
+    // Plaintext keys used by older app versions: deleted on first start, user logs in again.
+    private const val LEGACY_ACCESS_TOKEN = "access_token"
+    private const val LEGACY_REFRESH_TOKEN = "refresh_token"
     private const val KEY_NOTIFIED_EVENT_IDS = "notified_event_ids"
     private const val MAX_NOTIFIED_IDS = 200
 
@@ -44,18 +49,27 @@ object AuthState {
         if (prefs != null) return
         val p = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
-        _accessToken.value = p.getString(KEY_ACCESS_TOKEN, null)
-        _refreshToken.value = p.getString(KEY_REFRESH_TOKEN, null)
+        p.edit().remove(LEGACY_ACCESS_TOKEN).remove(LEGACY_REFRESH_TOKEN).apply()
+        _accessToken.value = p.getString(KEY_ACCESS_TOKEN, null)?.let { SecureStore.decrypt(it) }
+        _refreshToken.value = p.getString(KEY_REFRESH_TOKEN, null)?.let { SecureStore.decrypt(it) }
         _notifiedEventIds.value = loadNotifiedEventIds(p)
     }
 
     fun setTokens(accessToken: String, refreshToken: String) {
         _refreshToken.value = refreshToken
         _accessToken.value = accessToken
-        prefs?.edit()
-            ?.putString(KEY_ACCESS_TOKEN, accessToken)
-            ?.putString(KEY_REFRESH_TOKEN, refreshToken)
-            ?.apply()
+        // If encryption fails the tokens stay in memory only: never store them in plaintext.
+        val encAccess = SecureStore.encrypt(accessToken)
+        val encRefresh = SecureStore.encrypt(refreshToken)
+        prefs?.edit()?.apply {
+            if (encAccess != null && encRefresh != null) {
+                putString(KEY_ACCESS_TOKEN, encAccess)
+                putString(KEY_REFRESH_TOKEN, encRefresh)
+            } else {
+                remove(KEY_ACCESS_TOKEN)
+                remove(KEY_REFRESH_TOKEN)
+            }
+        }?.apply()
     }
 
     fun clear() {
@@ -65,6 +79,13 @@ object AuthState {
             ?.remove(KEY_ACCESS_TOKEN)
             ?.remove(KEY_REFRESH_TOKEN)
             ?.apply()
+    }
+
+    /** Forget which alerts were already shown (event IDs belong to one user's history). */
+    @Synchronized
+    fun clearNotifiedEvents() {
+        _notifiedEventIds.value = emptySet()
+        prefs?.edit()?.remove(KEY_NOTIFIED_EVENT_IDS)?.apply()
     }
 
     @Synchronized

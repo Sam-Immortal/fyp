@@ -6,7 +6,8 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from unittest.mock import AsyncMock, patch
 
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
+from tests.session_helper import make_session_token
 from app.db.models import User
 from app.db.session import get_db
 from app.main import create_app
@@ -40,7 +41,7 @@ async def test_user():
 
 @pytest_asyncio.fixture
 async def auth_token(test_user: User):
-    return create_access_token(test_user.id, test_user.email)
+    return await make_session_token(test_session_factory, test_user)
 
 
 @pytest_asyncio.fixture

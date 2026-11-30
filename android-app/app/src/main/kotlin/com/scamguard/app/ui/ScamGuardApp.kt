@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -34,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -65,6 +67,7 @@ import com.scamguard.app.audio.AudioStreamingManager
 import com.scamguard.app.auth.AuthState
 import com.scamguard.app.auth.SmsQueue
 import com.scamguard.app.network.ApiClient
+import com.scamguard.app.network.LogoutRequest
 import com.scamguard.app.network.NlpScoreEventResponse
 import com.scamguard.app.network.ScamGuardApi
 import kotlinx.coroutines.Dispatchers
@@ -101,8 +104,10 @@ fun scamGuardApp(viewModel: AlertViewModel = viewModel()) {
     fun startStreaming() {
         scope.launch(Dispatchers.IO) {
             try {
-                audioStreamingManager.startStreaming()
-                withContext(Dispatchers.Main) { isStreaming = true }
+                val started = audioStreamingManager.startStreaming()
+                withContext(Dispatchers.Main) {
+                    if (started) isStreaming = true else streamError = "Could not start monitoring"
+                }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     streamError = e.message ?: "Could not start monitoring"
@@ -159,6 +164,34 @@ fun scamGuardApp(viewModel: AlertViewModel = viewModel()) {
         }
     }
 
+    // ---- Logout ------------------------------------------------------------------------------
+    fun logout() {
+        if (isStreaming) {
+            audioStreamingManager.stopStreaming()
+            isStreaming = false
+        }
+        streamError = null
+        scans = emptyList()
+        loadError = null
+
+        val refresh = AuthState.refreshToken.value
+        val appContext = context.applicationContext
+        // Sign out locally first so the UI switches to the login screen immediately.
+        AuthState.clear()
+        AuthState.clearNotifiedEvents()
+        scope.launch(Dispatchers.IO) {
+            SmsQueue.clear(appContext)
+            // Best effort: revoke the refresh token on the server. Local logout already happened.
+            if (!refresh.isNullOrEmpty()) {
+                try {
+                    smsApi.logout(LogoutRequest(refresh)).execute()
+                } catch (e: Exception) {
+                    // Offline: the token simply expires on its own.
+                }
+            }
+        }
+    }
+
     val backgroundColor = if (state.isHighRisk) DangerRed else MaterialTheme.colorScheme.background
 
     Scaffold(
@@ -169,11 +202,18 @@ fun scamGuardApp(viewModel: AlertViewModel = viewModel()) {
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = if (state.isHighRisk) DangerRed else MaterialTheme.colorScheme.primaryContainer,
                 ),
+                actions = {
+                    if (isLoggedIn) {
+                        TextButton(onClick = { logout() }) {
+                            Text(stringResource(R.string.logout_button))
+                        }
+                    }
+                },
             )
         },
     ) { innerPadding ->
         if (!isLoggedIn) {
-            LoginScreen(onLoginSuccess = { })
+            AuthScreen()
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -207,6 +247,9 @@ fun scamGuardApp(viewModel: AlertViewModel = viewModel()) {
                     AudioCard(
                         isStreaming = isStreaming,
                         streamError = streamError,
+                        lastScore = state.lastScore,
+                        micLevel = state.micLevel,
+                        threshold = state.safetyThreshold,
                         onToggle = {
                             if (isStreaming) {
                                 audioStreamingManager.stopStreaming()
@@ -288,6 +331,9 @@ fun scamGuardApp(viewModel: AlertViewModel = viewModel()) {
 private fun AudioCard(
     isStreaming: Boolean,
     streamError: String?,
+    lastScore: Float?,
+    micLevel: Float,
+    threshold: Float,
     onToggle: () -> Unit,
 ) {
     Card(
@@ -332,12 +378,42 @@ private fun AudioCard(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.size(8.dp))
+                    if (lastScore == null) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = stringResource(R.string.listening),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        val risky = lastScore >= threshold
+                        Text(
+                            text = stringResource(
+                                if (risky) R.string.voice_score_fake else R.string.voice_score_real,
+                                lastScore,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (risky) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            if (isStreaming) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Text(
-                        text = stringResource(R.string.listening),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = stringResource(if (micLevel < 0.02f) R.string.mic_silent else R.string.mic_level),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (micLevel < 0.02f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .fillMaxWidth(micLevel.coerceIn(0.02f, 1f))
+                            .height(6.dp)
+                            .background(MaterialTheme.colorScheme.primary),
                     )
                 }
             }

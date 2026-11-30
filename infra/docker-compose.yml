@@ -39,7 +39,8 @@ services:
       ENVIRONMENT: development
       DATABASE_URL: postgresql+asyncpg://scamguard:scamguard@postgres:5432/scamguard
       REDIS_URL: redis://redis:6379/0
-      JWT_SECRET: local-development-secret-please-change
+      # Required: set JWT_SECRET in infra/.env (see .env.example). No default on purpose.
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in infra/.env - see infra/.env.example}
       HF_TOKEN: ${HF_TOKEN:-}
       HF_LLM_MODEL: ${HF_LLM_MODEL:-mistralai/Mistral-7B-Instruct-v0.3}
       HF_INFERENCE_BASE_URL: ${HF_INFERENCE_BASE_URL:-https://router.huggingface.co/v1}

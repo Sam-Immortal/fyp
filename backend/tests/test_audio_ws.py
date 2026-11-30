@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
+from tests.session_helper import make_session_token
 from app.db.models import User
 from app.db.session import get_db
 from app.main import create_app
@@ -49,7 +50,7 @@ async def client():
 
 @pytest_asyncio.fixture
 async def auth_token(test_user: User):
-    return create_access_token(test_user.id, test_user.email)
+    return await make_session_token(test_session_factory, test_user)
 
 
 async def test_websocket_audio_requires_token(client: AsyncClient, auth_token: str):

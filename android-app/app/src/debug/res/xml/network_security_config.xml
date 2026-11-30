@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      DEBUG BUILDS ONLY (this file overrides src/main for the debug build type and is never
+      packaged in release builds).
+
+      Allows plain HTTP/WS so the app can reach a dev backend on the emulator (10.0.2.2), a LAN
+      or a Tailscale address without certificates. Do not ship a debug build to real users.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

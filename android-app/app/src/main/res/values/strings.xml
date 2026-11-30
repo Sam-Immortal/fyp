@@ -36,4 +36,26 @@
     <string name="scan_error_prefix">Error: </string>
     <string name="scan_no_scans">No scans yet. Messages will appear here after being received.</string>
     <string name="scan_pull_to_refresh">Pull to refresh</string>
+
+    <string name="voice_score_real">Voice sounds real · score %.2f</string>
+    <string name="voice_score_fake">Possible AI-generated voice · score %.2f</string>
+    <string name="mic_level">Microphone level</string>
+    <string name="mic_silent">Microphone level: silent - no sound is reaching the app</string>
+    <string name="logout_button">Logout</string>
+
+    <!-- Registration -->
+    <string name="register_title">Create your account</string>
+    <string name="register_subtitle">Sign up to start protecting yourself from scams</string>
+    <string name="full_name_hint">Full name</string>
+    <string name="confirm_password_hint">Confirm password</string>
+    <string name="register_button">Create account</string>
+    <string name="go_to_register">New here? Create an account</string>
+    <string name="go_to_login">Already have an account? Sign in</string>
+    <string name="register_err_name">Please enter your name</string>
+    <string name="register_err_email">Please enter a valid email address</string>
+    <string name="register_err_password_short">Password must be at least 8 characters</string>
+    <string name="register_err_password_mismatch">Passwords do not match</string>
+    <string name="register_err_exists">This email is already registered. Try signing in.</string>
+    <string name="register_err_generic">Registration failed (code %d)</string>
+    <string name="register_ok_login_failed">Account created. Please sign in.</string>
 </resources>

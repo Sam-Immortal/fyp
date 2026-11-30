@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 from httpx import ASGITransport, AsyncClient
 from unittest.mock import AsyncMock, patch
 
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
+from tests.session_helper import make_session_token
 from app.db.models import NlpScoreEvent, User
 from app.db.session import get_db
 from app.main import create_app
@@ -53,7 +54,7 @@ async def client():
 
 @pytest_asyncio.fixture
 async def auth_token(test_user: User):
-    return create_access_token(test_user.id, test_user.email)
+    return await make_session_token(test_session_factory, test_user)
 
 
 async def test_nlp_score_endpoint_exists(client: AsyncClient, auth_token: str):

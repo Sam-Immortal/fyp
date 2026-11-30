@@ -6,7 +6,6 @@ import json
 import logging
 import time
 
-import jwt
 import numpy as np
 from fastapi import (
     APIRouter,
@@ -17,12 +16,11 @@ from fastapi import (
     WebSocketException,
     status,
 )
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audio.inference import get_inference_service, AASIST_MAX_LEN, AASIST_SAMPLE_RATE
+from app.api.auth import AuthError, resolve_access_token
 from app.core.config import get_settings
-from app.core.security import decode_token
 from app.db.models import AudioAnomalyEvent, User
 from app.db.session import get_db
 
@@ -33,43 +31,27 @@ router = APIRouter(prefix="/ws", tags=["audio"])
 _settings = get_settings()
 
 
-async def authenticate_websocket(
-    websocket: WebSocket,
-    token: str,
-    db: AsyncSession,
-) -> User:
-    """Authenticate WebSocket connection using JWT token."""
+async def authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> User:
+    """Authenticate the WebSocket handshake with `Authorization: Bearer <access token>`.
+
+    The token is deliberately NOT accepted in the URL: URLs end up in proxy and server logs.
+    """
+    scheme, _, token = websocket.headers.get("authorization", "").partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Missing credentials")
+        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="Missing credentials")
+
     try:
-        payload = decode_token(token)
-    except jwt.exceptions.ExpiredSignatureError:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Token expired")
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="Token expired")
-    except jwt.exceptions.InvalidTokenError:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
-
-    if payload.get("type") != "access":
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Not an access token")
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason="Not an access token")
-
-    user_id = int(payload["sub"])
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if not user or not user.is_active:
-        await websocket.close(
-            code=status.WS_1008_POLICY_VIOLATION, reason="User not found or inactive"
-        )
-        raise WebSocketException(
-            code=status.WS_1008_POLICY_VIOLATION, reason="User not found or inactive"
-        )
-
-    return user
+        return await resolve_access_token(token, db)
+    except AuthError as exc:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=exc.detail)
+        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason=exc.detail) from None
 
 
 @router.websocket("/audio")
 async def websocket_audio(
     websocket: WebSocket,
-    token: str = Query(..., description="JWT access token"),
     session_id: str = Query(..., description="Unique session identifier"),
     sample_rate: int = Query(16000, ge=8000, le=48000, description="Audio sample rate"),
     db: AsyncSession = Depends(get_db),
@@ -79,8 +61,10 @@ async def websocket_audio(
     Client sends raw PCM audio chunks (binary), server returns anomaly scores
     when a fixed 64600-sample (~4.04s at 16kHz) window is accumulated.
 
+    Authentication: send the access token in the `Authorization: Bearer <token>` header of
+    the WebSocket handshake (not in the URL).
+
     Query Parameters:
-        token: JWT access token for authentication
         session_id: Unique session identifier for this call/stream
         sample_rate: Audio sample rate (8000-48000)
 
@@ -95,7 +79,7 @@ async def websocket_audio(
             "timestamp": "2025-01-15T10:30:00Z"
         }
     """
-    user = await authenticate_websocket(websocket, token, db)
+    user = await authenticate_websocket(websocket, db)
     await websocket.accept()
 
     inference_service = get_inference_service()
@@ -134,6 +118,12 @@ async def websocket_audio(
 
                 # Run inference
                 result = inference_service.infer(window, sr=AASIST_SAMPLE_RATE)
+                logger.info(
+                    "window %d: score=%.3f input_rms=%.4f (about 0.0 = silence, 0.02-0.1 = speech)",
+                    chunk_index,
+                    result.anomaly_score,
+                    float(np.sqrt(np.mean(window**2))),
+                )
 
                 # Persist to database
                 event = AudioAnomalyEvent(

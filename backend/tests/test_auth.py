@@ -244,3 +244,140 @@ async def test_non_numeric_sub_claim(client: AsyncClient):
     resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
     assert resp.headers.get("www-authenticate") == "Bearer"
+
+
+# ---- Security hardening -------------------------------------------------------------------
+
+
+async def _login(client: AsyncClient) -> dict:
+    resp = await client.post(
+        "/auth/login", json={"email": "test@example.com", "password": "Str0ngP@ss"}
+    )
+    assert resp.status_code == 200
+    return resp.json()
+
+
+async def test_logout_ends_access_token_immediately(client: AsyncClient, test_user: User):
+    tokens = await _login(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    assert (await client.get("/auth/me", headers=headers)).status_code == 200
+
+    await client.post("/auth/logout", json={"refresh_token": tokens["refresh_token"]})
+
+    resp = await client.get("/auth/me", headers=headers)
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Session ended"
+
+
+async def test_access_token_without_session_is_rejected(client: AsyncClient, test_user: User):
+    """Tokens that carry no session id (or an unknown one) are not accepted."""
+    no_sid = create_access_token(test_user.id, test_user.email)
+    resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {no_sid}"})
+    assert resp.status_code == 401
+
+    unknown = create_access_token(test_user.id, test_user.email, sid="does-not-exist")
+    resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {unknown}"})
+    assert resp.status_code == 401
+
+
+async def test_access_token_survives_refresh_rotation(client: AsyncClient, test_user: User):
+    tokens = await _login(client)
+    rotated = (await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})).json()
+    for access in (tokens["access_token"], rotated["access_token"]):
+        resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {access}"})
+        assert resp.status_code == 200
+
+
+async def test_refresh_token_reuse_revokes_whole_session(client: AsyncClient, test_user: User):
+    tokens = await _login(client)
+    rotated = (await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})).json()
+
+    # Someone replays the already-used token: the whole session is ended.
+    replay = await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert replay.status_code == 401
+
+    # The legitimate newest refresh token and its access token are dead too.
+    assert (await client.post("/auth/refresh", json={"refresh_token": rotated["refresh_token"]})).status_code == 401
+    me = await client.get("/auth/me", headers={"Authorization": f"Bearer {rotated['access_token']}"})
+    assert me.status_code == 401
+
+
+async def test_separate_logins_are_separate_sessions(client: AsyncClient, test_user: User):
+    first = await _login(client)
+    second = await _login(client)
+    await client.post("/auth/logout", json={"refresh_token": first["refresh_token"]})
+    me = await client.get("/auth/me", headers={"Authorization": f"Bearer {second['access_token']}"})
+    assert me.status_code == 200
+
+
+async def test_login_is_throttled_after_repeated_failures(client: AsyncClient, test_user: User):
+    for _ in range(5):
+        resp = await client.post(
+            "/auth/login", json={"email": "test@example.com", "password": "WrongPass1"}
+        )
+        assert resp.status_code == 401
+
+    # Even the correct password is refused while locked out.
+    resp = await client.post(
+        "/auth/login", json={"email": "test@example.com", "password": "Str0ngP@ss"}
+    )
+    assert resp.status_code == 429
+    assert int(resp.headers["retry-after"]) > 0
+
+
+async def test_successful_login_resets_failure_count(client: AsyncClient, test_user: User):
+    for _ in range(4):
+        await client.post("/auth/login", json={"email": "test@example.com", "password": "WrongPass1"})
+    await _login(client)
+    for _ in range(4):
+        resp = await client.post(
+            "/auth/login", json={"email": "test@example.com", "password": "WrongPass1"}
+        )
+        assert resp.status_code == 401
+
+
+async def test_purge_removes_only_expired_refresh_tokens(client: AsyncClient, test_user: User):
+    from sqlalchemy import select
+
+    from app.db.models import RefreshToken
+    from app.workers.token_cleanup import purge_expired_refresh_tokens
+
+    await _login(client)  # live token
+    async with test_session_factory() as session:
+        session.add(
+            RefreshToken(
+                jti="expired-jti", user_id=test_user.id, token_hash="x", family_id="old",
+                expires_at=datetime.now(UTC) - timedelta(days=1),
+            )
+        )
+        session.add(
+            RefreshToken(  # revoked but not yet expired: must stay for reuse detection
+                jti="revoked-jti", user_id=test_user.id, token_hash="y", family_id="rev",
+                is_revoked=True, expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        await session.commit()
+
+    assert await purge_expired_refresh_tokens(test_session_factory) == 1
+
+    async with test_session_factory() as session:
+        jtis = {r.jti for r in (await session.execute(select(RefreshToken))).scalars()}
+    assert "expired-jti" not in jtis
+    assert "revoked-jti" in jtis
+    assert len(jtis) == 2
+
+
+def test_production_rejects_default_jwt_secret():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(environment="production", jwt_secret="change-me-in-production", CORS_ORIGINS="https://x.test")
+    with pytest.raises(ValidationError):
+        Settings(environment="production", jwt_secret="short-but-unique-secret-123", CORS_ORIGINS="https://x.test")
+    with pytest.raises(ValidationError):
+        Settings(environment="production", jwt_secret="x" * 40, CORS_ORIGINS="*")
+    ok = Settings(environment="production", jwt_secret="x" * 40, CORS_ORIGINS="https://x.test")
+    assert ok.environment == "production"
