@@ -37,9 +37,35 @@
 - **Mean score (legit):** 0.3086
 - **ROC-AUC:** 0.9567
 
-## Error Rate by Category
+## Misclassification by Category (app rule)
 
-| Category | Error Rate |
+Share of messages in each category that were judged wrongly.
+
+| Category | Wrong / Total | Misclassification Rate |
+|---|---|---|
+| appointments | 0 / 4 | 0.00% |
+| bank_alerts | 2 / 7 | 28.57% |
+| bank_kyc | 0 / 5 | 0.00% |
+| courier_customs | 0 / 4 | 0.00% |
+| fraud_awareness | 0 / 4 | 0.00% |
+| govt_services | 1 / 3 | 33.33% |
+| job_task | 0 / 5 | 0.00% |
+| loan_invest | 0 / 5 | 0.00% |
+| lottery_prize | 0 / 4 | 0.00% |
+| orders_delivery | 1 / 6 | 16.67% |
+| otp_phishing | 0 / 3 | 0.00% |
+| personal | 0 / 2 | 0.00% |
+| prompt_injection | 0 / 2 | 0.00% |
+| telecom | 0 / 4 | 0.00% |
+| upi_cashback | 0 / 4 | 0.00% |
+| urgent_bills | 1 / 5 | 20.00% |
+| utility_fine | 0 / 3 | 0.00% |
+
+## Failed Requests by Category
+
+Share of requests that failed (API or parse errors), not wrong answers. 0% means every request returned a usable result.
+
+| Category | Failure Rate |
 |---|---|
 | appointments | 0.00% |
 | bank_alerts | 0.00% |

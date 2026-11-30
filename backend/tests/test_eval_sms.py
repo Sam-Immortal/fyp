@@ -756,3 +756,22 @@ async def test_call_llm_raw_5xx_retry_passes_model():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+def test_compute_metrics_misclassification_by_category():
+    """Misclassification counts wrong answers (app rule), not failed requests."""
+    rows = [
+        EvalRow(id=1, label="scam", category="catA", split="test", sender="A", score=0.9, status="completed"),
+        EvalRow(id=2, label="scam", category="catA", split="test", sender="B", score=0.1, status="completed"),
+        EvalRow(id=3, label="legit", category="catB", split="test", sender="C", score=0.9, status="completed"),
+        EvalRow(id=4, label="legit", category="catB", split="test", sender="D", score=0.1, status="completed"),
+        EvalRow(id=5, label="legit", category="catB", split="test", sender="E", score=0.1, status="completed"),
+    ]
+
+    metrics = compute_metrics(rows, 0.75)
+
+    mis = metrics["misclassification_by_category"]
+    assert mis["catA"] == {"total": 2, "wrong": 1, "rate": 0.5}
+    assert mis["catB"]["total"] == 3
+    assert mis["catB"]["wrong"] == 1
+    # No request failed, so the failure table stays at 0%.
+    assert metrics["error_rate_by_category"]["catA"] == 0.0
