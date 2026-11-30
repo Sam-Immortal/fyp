@@ -35,3 +35,16 @@ data class RefreshResponse(
 data class LogoutRequest(
     @SerializedName("refresh_token") val refreshToken: String,
 )
+
+data class RegisterRequest(
+    @SerializedName("email") val email: String,
+    @SerializedName("password") val password: String,
+    @SerializedName("full_name") val fullName: String,
+)
+
+data class RegisterResponse(
+    @SerializedName("id") val id: Int,
+    @SerializedName("email") val email: String,
+    @SerializedName("full_name") val fullName: String,
+    @SerializedName("is_active") val isActive: Boolean,
+)

@@ -17,6 +17,12 @@ interface ScamGuardApi {
     ): Call<LoginResponse>
 
     @Headers("Content-Type: application/json")
+    @POST("/auth/register")
+    fun register(
+        @Body request: RegisterRequest
+    ): Call<RegisterResponse>
+
+    @Headers("Content-Type: application/json")
     @POST("/auth/refresh")
     fun refresh(
         @Body request: RefreshRequest

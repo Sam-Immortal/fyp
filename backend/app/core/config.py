@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -65,6 +65,21 @@ class Settings(BaseSettings):
     )
 
     cors_origins_raw: str = Field(default="*", alias="CORS_ORIGINS")
+
+    @model_validator(mode="after")
+    def _reject_insecure_production_config(self) -> "Settings":
+        """Refuse to start staging/production with known-default secrets or open CORS."""
+        if self.environment == "development":
+            return self
+        weak_secrets = {"change-me-in-production", "local-development-secret-please-change"}
+        if self.jwt_secret in weak_secrets or len(self.jwt_secret) < 32:
+            raise ValueError(
+                "JWT_SECRET must be a unique random value of at least 32 characters "
+                f"when ENVIRONMENT={self.environment}"
+            )
+        if self.cors_origins_raw.strip() == "*":
+            raise ValueError(f"CORS_ORIGINS must list explicit origins when ENVIRONMENT={self.environment}")
+        return self
 
     @property
     def cors_origins(self) -> list[str]:

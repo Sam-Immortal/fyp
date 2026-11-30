@@ -1,0 +1,24 @@
+# Adds HTTPS in front of the API:
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+# Set SCAMGUARD_HOST=your.domain.example in infra/.env first.
+# Then point the app at https://your.domain.example and wss://your.domain.example.
+services:
+  caddy:
+    image: caddy:2
+    container_name: scamguard-caddy
+    environment:
+      SCAMGUARD_HOST: ${SCAMGUARD_HOST:?Set SCAMGUARD_HOST in infra/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:

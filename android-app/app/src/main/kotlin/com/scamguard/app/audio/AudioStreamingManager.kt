@@ -37,6 +37,7 @@ class AudioStreamingManager(
     private var webSocketJob: Job? = null
     private var audioRecordJob: Job? = null
     private var isStreaming = false
+    private var levelFrameCounter = 0
 
     private val gson = Gson()
 
@@ -51,22 +52,24 @@ class AudioStreamingManager(
         val timestamp: String,
     )
 
-    fun startStreaming() {
+    /** Returns true only if streaming actually started. */
+    fun startStreaming(): Boolean {
         if (isStreaming) {
             Log.w(TAG, "Already streaming, ignoring start request")
-            return
+            return false
         }
 
         val token = AuthState.accessToken.value
         if (token == null || token.isBlank()) {
             Log.e(TAG, "No access token available, cannot start streaming")
-            return
+            return false
         }
 
         val sessionId = UUID.randomUUID().toString()
-        val wsUrl = "${BuildConfig.WS_URL}/ws/audio?token=$token&session_id=$sessionId&sample_rate=16000"
+        // The token goes in the Authorization header, never in the URL (URLs get logged).
+        val wsUrl = "${BuildConfig.WS_URL}/ws/audio?session_id=$sessionId&sample_rate=16000"
 
-        Log.i(TAG, "Starting audio streaming to $wsUrl")
+        Log.i(TAG, "Starting audio streaming to ${BuildConfig.WS_URL}/ws/audio")
 
         // Initialize AudioRecord
         val minBufferSize = AudioRecord.getMinBufferSize(
@@ -76,7 +79,7 @@ class AudioStreamingManager(
         )
         if (minBufferSize == AudioRecord.ERROR || minBufferSize == AudioRecord.ERROR_BAD_VALUE) {
             Log.e(TAG, "Invalid audio configuration")
-            return
+            return false
         }
 
         val bufferSize = max(minBufferSize, SAMPLE_RATE / 10) // ~100ms chunks
@@ -90,27 +93,41 @@ class AudioStreamingManager(
             if (it.state != AudioRecord.STATE_INITIALIZED) {
                 Log.e(TAG, "AudioRecord failed to initialize")
                 audioRecord = null
-                return
+                return false
             }
         }
 
         // Start WebSocket connection
-        connectWebSocket(wsUrl)
+        connectWebSocket(wsUrl, token)
 
         // Start audio recording loop
+        try {
+            audioRecord?.startRecording()
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "AudioRecord failed to start", e)
+            audioRecord?.release()
+            audioRecord = null
+            webSocket?.close(1000, "Recording failed")
+            webSocket = null
+            webSocketJob?.cancel()
+            return false
+        }
         isStreaming = true
-        audioRecord?.startRecording()
         audioRecordJob = CoroutineScope(Dispatchers.IO).launch {
             recordAndStreamAudio()
         }
+        return true
     }
 
-    private fun connectWebSocket(url: String) {
+    private fun connectWebSocket(url: String, token: String) {
         val okHttpClient = OkHttpClient.Builder()
             .pingInterval(10, TimeUnit.SECONDS)
             .build()
 
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .build()
 
         webSocketJob = CoroutineScope(Dispatchers.IO).launch {
             okHttpClient.newWebSocket(request, object : WebSocketListener() {
@@ -176,6 +193,18 @@ class AudioStreamingManager(
                     byteBuffer[i * 2 + 1] = (sample.toInt() shr 8).toByte()
                 }
                 sendAudioFrame(byteBuffer)
+
+                // Report loudness ~3 times a second so the user can see what the mic is hearing.
+                if (++levelFrameCounter % 3 == 0) {
+                    var sumSquares = 0.0
+                    for (i in 0 until readResult) {
+                        val s = buffer[i].toDouble() / 32768.0
+                        sumSquares += s * s
+                    }
+                    val rms = Math.sqrt(sumSquares / readResult).toFloat()
+                    val level = (rms * 10f).coerceIn(0f, 1f)
+                    CoroutineScope(Dispatchers.Main).launch { alertViewModel.onMicLevel(level) }
+                }
             } else if (readResult < 0) {
                 Log.w(TAG, "AudioRecord read error: $readResult")
             }

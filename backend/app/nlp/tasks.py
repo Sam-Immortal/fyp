@@ -7,6 +7,7 @@ from app.workers.broker import broker
 
 # Import to register the periodic task
 from app.nlp import pending_timeout  # noqa: F401
+from app.workers import token_cleanup  # noqa: F401
 
 
 @broker.task(task_name="nlp.analysis")

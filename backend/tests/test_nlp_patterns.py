@@ -9,7 +9,8 @@ from app.db.models import NlpScoreEvent, User, Base
 from app.db.session import get_db
 from app.main import create_app
 from app.schemas.nlp import ScamPattern
-from app.core.security import hash_password, create_access_token
+from app.core.security import hash_password
+from tests.session_helper import make_session_token
 from httpx import ASGITransport, AsyncClient
 from tests.conftest import test_session_factory
 
@@ -248,7 +249,7 @@ async def test_patterns_api_read_back_postgres():
                 event_id = event.id
 
             # Get auth token
-            token = create_access_token(user_id, user_email)
+            token = await make_session_token(pg_session_factory, user_id=user_id, email=user_email)
             headers = {"Authorization": f"Bearer {token}"}
 
             # Call API

@@ -68,6 +68,11 @@ object SmsQueue {
         }
     }
 
+    /** Drop all queued scans (used on logout so the next user never sees or sends them). */
+    fun clear(context: Context) {
+        synchronized(lock) { write(context, emptyList()) }
+    }
+
     /** Try to send everything in the queue. Stops at the first retryable failure. */
     fun drain(context: Context, api: ScamGuardApi) {
         if (!AuthState.isLoggedIn) return
@@ -92,8 +97,11 @@ object SmsQueue {
     }
 
     private fun read(context: Context): List<PendingScan> {
-        val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY, null) ?: return emptyList()
+        // Messages are stored encrypted. A queue written by an older version is plain JSON.
+        val json = SecureStore.decrypt(stored) ?: stored.takeIf { it.startsWith("[") }
+            ?: return emptyList()
         return try {
             gson.fromJson<List<PendingScan>>(json, listType) ?: emptyList()
         } catch (e: JsonSyntaxException) {
@@ -102,9 +110,18 @@ object SmsQueue {
     }
 
     private fun write(context: Context, list: List<PendingScan>) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY, gson.toJson(list))
-            .apply()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (list.isEmpty()) {
+            prefs.edit().remove(KEY).apply()
+            return
+        }
+        // Never fall back to plaintext: if encryption fails, the scans are dropped.
+        val encrypted = SecureStore.encrypt(gson.toJson(list))
+        if (encrypted == null) {
+            Log.w(TAG, "Could not encrypt SMS queue; dropping ${list.size} queued scan(s)")
+            prefs.edit().remove(KEY).apply()
+        } else {
+            prefs.edit().putString(KEY, encrypted).apply()
+        }
     }
 }

@@ -43,7 +43,8 @@ COPY pyproject.toml ./
 COPY alembic ./alembic
 COPY alembic.ini ./
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# Strip Windows line endings (CRLF) so the script runs even if checked out on Windows.
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 USER scamguard
 

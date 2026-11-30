@@ -90,13 +90,19 @@ def load_and_prepare_audio(flac_path: str) -> tuple[np.ndarray, int]:
     return audio, sr
 
 
-async def stream_audio(ws_url: str, audio: np.ndarray, sr: int) -> None:
+async def stream_audio(ws_url: str, audio: np.ndarray, sr: int, token: str) -> None:
     pcm = (audio * 32767.0).astype(np.int16).tobytes()
     bytes_per_sample = 2
     chunk_bytes = int(SEND_CHUNK_SECONDS * sr) * bytes_per_sample
 
     print(f"\nConnecting to {ws_url.split('?')[0]} ...")
-    async with websockets.connect(ws_url, max_size=None) as ws:
+    # The token goes in a header, never in the URL. The kwarg was renamed in websockets 14.
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        connection = websockets.connect(ws_url, max_size=None, additional_headers=headers)
+    except TypeError:
+        connection = websockets.connect(ws_url, max_size=None, extra_headers=headers)
+    async with connection as ws:
         print("Connected. Streaming audio in real time...\n")
 
         async def sender():
@@ -152,9 +158,9 @@ def main() -> None:
 
     session_id = str(uuid.uuid4())
     ws_base = args.base_url.replace("http://", "ws://").replace("https://", "wss://")
-    ws_url = f"{ws_base}/ws/audio?token={token}&session_id={session_id}&sample_rate={sr}"
+    ws_url = f"{ws_base}/ws/audio?session_id={session_id}&sample_rate={sr}"
 
-    asyncio.run(stream_audio(ws_url, audio, sr))
+    asyncio.run(stream_audio(ws_url, audio, sr, token))
 
 
 if __name__ == "__main__":

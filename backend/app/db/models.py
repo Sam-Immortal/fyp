@@ -64,6 +64,9 @@ class RefreshToken(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # All tokens issued from one login share a family (= one session). Reusing an already
+    # rotated token revokes the whole family; the family id is also the access token's `sid`.
+    family_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
