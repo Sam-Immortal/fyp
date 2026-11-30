@@ -274,6 +274,22 @@ def compute_metrics(rows: list[EvalRow], threshold: float, failed_as_miss: bool 
         for cat, data in category_errors.items()
     }
 
+    # Misclassification per category (app rule): how many completed messages were judged wrongly.
+    category_wrong = {}
+    for r, yt, yp in zip(eval_rows_app, y_true_app, y_pred_app):
+        entry = category_wrong.setdefault(r.category, {"total": 0, "wrong": 0})
+        entry["total"] += 1
+        if yt != yp:
+            entry["wrong"] += 1
+    misclassification_by_cat = {
+        cat: {
+            "total": d["total"],
+            "wrong": d["wrong"],
+            "rate": round(d["wrong"] / d["total"], 4) if d["total"] else 0.0,
+        }
+        for cat, d in category_wrong.items()
+    }
+
     # Wrong predictions (score-only rule)
     wrong = []
     for r in eval_rows:
@@ -320,7 +336,10 @@ def compute_metrics(rows: list[EvalRow], threshold: float, failed_as_miss: bool 
         "mean_scam_score": round(mean_scam, 4),
         "mean_legit_score": round(mean_legit, 4),
         "roc_auc": round(roc_auc, 4) if roc_auc is not None else None,
+        # Share of requests that FAILED (API or parse errors) per category, not wrong answers.
         "error_rate_by_category": error_rate_by_cat,
+        # Share of messages classified wrongly per category (app rule).
+        "misclassification_by_category": misclassification_by_cat,
         "wrong_predictions": wrong,
         "wrong_predictions_app": wrong_app,
     }
@@ -366,9 +385,13 @@ def print_metrics(metrics: dict, model: str, split: str) -> None:
     else:
         print("ROC-AUC: N/A (sklearn not installed)")
 
-    print(f"\nError rate by category:")
+    print(f"\nFailed requests by category (API/parse failures):")
     for cat, rate in sorted(metrics['error_rate_by_category'].items()):
         print(f"  {cat}: {rate:.2%}")
+
+    print(f"\nMisclassified by category (app rule):")
+    for cat, d in sorted(metrics['misclassification_by_category'].items()):
+        print(f"  {cat}: {d['wrong']}/{d['total']} ({d['rate']:.2%})")
 
     print(f"\nWrong predictions (score-only rule) ({len(metrics['wrong_predictions'])}):")
     for w in metrics['wrong_predictions'][:20]:
@@ -437,8 +460,16 @@ def write_report(
         else:
             f.write(f"- **ROC-AUC:** N/A (sklearn not installed)\n")
 
-        f.write(f"\n## Error Rate by Category\n\n")
-        f.write(f"| Category | Error Rate |\n")
+        f.write(f"\n## Misclassification by Category (app rule)\n\n")
+        f.write(f"Share of messages in each category that were judged wrongly.\n\n")
+        f.write(f"| Category | Wrong / Total | Misclassification Rate |\n")
+        f.write(f"|---|---|---|\n")
+        for cat, d in sorted(metrics['misclassification_by_category'].items()):
+            f.write(f"| {cat} | {d['wrong']} / {d['total']} | {d['rate']:.2%} |\n")
+
+        f.write(f"\n## Failed Requests by Category\n\n")
+        f.write(f"Share of requests that failed (API or parse errors), not wrong answers. 0% means every request returned a usable result.\n\n")
+        f.write(f"| Category | Failure Rate |\n")
         f.write(f"|---|---|\n")
         for cat, rate in sorted(metrics['error_rate_by_category'].items()):
             f.write(f"| {cat} | {rate:.2%} |\n")
@@ -545,8 +576,21 @@ async def main_async(args: argparse.Namespace) -> int:
         seen[r.id] = r
     final_rows = list(seen.values())
 
+    # Show why requests failed (the same cause usually repeats), so problems are visible at once.
+    failed_rows = [r for r in final_rows if r.status == "failed"]
+    if failed_rows:
+        print(f"\n{len(failed_rows)} of {len(final_rows)} rows FAILED. First error: {failed_rows[0].error}")
+
     # Compute and print metrics
     metrics = compute_metrics(final_rows, settings.safety_threshold)
+    if "error" in metrics:
+        print(
+            f"\nNo metrics computed: {metrics['error']} "
+            f"(completed={metrics['completed']}, failed={metrics['failed']}). "
+            "Fix the cause above and run again; failed rows are retried."
+        )
+        print(f"Results CSV: {results_path}")
+        return 1
     print_metrics(metrics, args.model, args.split)
 
     # Write report
